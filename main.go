@@ -259,14 +259,7 @@ func (h *Hub) handle(c *Client, m Msg) {
 	case "reset":
 		h.reset()
 	case "setplayers":
-		if m.Count != 4 && m.Count != 6 {
-			err = errors.New("a game has 4 or 6 players")
-		} else if g.Phase != PhaseIdle {
-			err = errors.New("the number of players can only be changed before the first hand is dealt")
-		} else {
-			h.rules.Players = m.Count
-			h.reset() // seats mean something different at a 6-player table, so start with empty seats
-		}
+		err = h.setPlayersLocked(m.Count)
 	case "order":
 		// Hand re-ordering is private to the player: no broadcast needed.
 		if err = g.SetHandOrder(c.seat, m.Cards); err != nil {
@@ -387,6 +380,71 @@ func (h *Hub) startHand() error {
 	return h.game.StartHand()
 }
 
+// setPlayersLocked switches the table between 4 and 6 players. It is only allowed
+// before the first hand is dealt, and it clears the seats (a seat means something
+// different at a 6-player table). Used by both the websocket "setplayers" command
+// and the opening screen's /api/players endpoint.
+func (h *Hub) setPlayersLocked(n int) error {
+	if n != 4 && n != 6 {
+		return errors.New("a game has 4 or 6 players")
+	}
+	if h.game.Phase != PhaseIdle {
+		return errors.New("the number of players can only be changed before the first hand is dealt")
+	}
+	if n == h.rules.Players {
+		return nil
+	}
+	h.rules.Players = n
+	h.reset()
+	return nil
+}
+
+// playersInfo describes the player-count setting for the opening screen.
+func (h *Hub) playersInfo() map[string]any {
+	seated := 0
+	for i := 0; i < h.game.PlayerCount(); i++ {
+		if h.seats[i].Taken {
+			seated++
+		}
+	}
+	return map[string]any{
+		"players": h.rules.Players,
+		"locked":  h.game.Phase != PhaseIdle, // a game is under way
+		"seated":  seated,
+	}
+}
+
+// servePlayers: GET returns the current setting; POST {"players":4|6} changes it.
+func (h *Hub) servePlayers(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if r.Method == http.MethodPost {
+		var body struct {
+			Players int `json:"players"`
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]any{"error": "send {\"players\": 4} or {\"players\": 6}"})
+			return
+		}
+		if err := h.setPlayersLocked(body.Players); err != nil {
+			info := h.playersInfo()
+			info["error"] = err.Error()
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(info)
+			return
+		}
+		h.broadcastLocked() // tables and phones that are already open pick up the change
+	} else if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET, POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	json.NewEncoder(w).Encode(h.playersInfo())
+}
+
 func (h *Hub) reset() {
 	h.game = NewGame(h.rules)
 	h.seats = [MaxSeats]seatInfo{}
@@ -442,8 +500,12 @@ func (h *Hub) routes(port string) http.Handler {
 	mux.HandleFunc("/ws", h.serveWS)
 	mux.HandleFunc("/api/info", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"urls": lanURLs(port), "rules": h.rules})
+		h.mu.Lock()
+		rules := h.rules
+		h.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"urls": lanURLs(port), "rules": rules})
 	})
+	mux.HandleFunc("/api/players", h.servePlayers)
 	page := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, sub, name) }
 	}

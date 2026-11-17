@@ -11,13 +11,21 @@
   <div class="box">
     <h1>Queens</h1>
     <p class="tag">A partnership card game for four or six. Two teams, two decks, first to 2000.</p>
+    <div class="playerpick" id="playerpick" role="radiogroup" aria-label="Number of players">
+      <span class="pplabel">Players</span>
+      <div class="seg">
+        <button type="button" role="radio" aria-checked="false" data-n="4">4 players <small>2 teams of 2</small></button>
+        <button type="button" role="radio" aria-checked="false" data-n="6">6 players <small>2 teams of 3</small></button>
+      </div>
+      <p class="ppnote" id="ppnote" aria-live="polite"></p>
+    </div>
     <a class="btn big" href="/table">Open the table screen <small>(TV / laptop – everyone watches this)</small></a>
     <a class="btn big ghost" href="/play">Join as a player <small>(phone / tablet)</small></a>
     <p class="hint" id="lan"></p>
     <details>
       <summary>How to play</summary>
       <ul>
-        <li>With four players, partners sit across from each other (North/South vs East/West); with six, two teams of three alternate round the table. The host picks 4 or 6 players on the table screen. Each player is dealt 13 cards; one card is turned up to start the discard pile.</li>
+        <li>With four players, partners sit across from each other (North/South vs East/West); with six, two teams of three alternate round the table. The host picks 4 or 6 players with the toggle on this opening screen (it can also be changed in the table screen's lobby before the first hand). Each player is dealt 13 cards; one card is turned up to start the discard pile.</li>
         <li>A meld is 3 or more cards of one rank, or 2 naturals plus a wild card. Only 2s are wild; jokers are not. Wild cards must be outnumbered by naturals.</li>
         <li>Each turn: draw a card (or take the pile), meld or add to your team's melds, then discard. The first player of a hand must draw.</li>
         <li>To take the pile your team must already be down, and you need two naturals of the top card's rank (or one natural and a wild). A wild on top, or a rank your team has already melded, blocks it.</li>
@@ -27,6 +35,44 @@
   </div>
 </section>
 <script>
+// 4 / 6 player toggle. The server holds the setting, so the table and phones all agree.
+(function () {
+  const box = document.getElementById('playerpick');
+  const note = document.getElementById('ppnote');
+  const buttons = Array.from(box.querySelectorAll('button'));
+  let state = null;
+
+  function render() {
+    buttons.forEach((b) => {
+      const on = state && state.players === Number(b.dataset.n);
+      b.classList.toggle('on', !!on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.disabled = !state || state.locked;
+    });
+    if (!state) note.textContent = '';
+    else if (state.locked) note.textContent = 'A game is in progress, so the number of players is locked. Use "Reset table" on the table screen to start over.';
+    else note.textContent = state.seated ? 'Changing this clears the ' + state.seated + ' seat' + (state.seated === 1 ? '' : 's') + ' already taken.' : '';
+  }
+
+  function load(opts) {
+    return fetch('/api/players', opts).then((r) => r.json().then((j) => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      state = j;
+      render();
+      if (!ok && j.error) note.textContent = j.error;
+    }).catch(() => { state = null; render(); note.textContent = 'Could not reach the server.'; });
+  }
+
+  buttons.forEach((b) => b.addEventListener('click', () => {
+    const n = Number(b.dataset.n);
+    if (!state || state.players === n) return;
+    if (state.seated && !confirm('Changing the number of players clears the seats already taken. Continue?')) return;
+    load({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ players: n }) });
+  }));
+
+  load();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+})();
+
 fetch('/api/info').then(r => r.json()).then(j => {
   if (j.urls && j.urls.length) document.getElementById('lan').textContent = 'Phones on your network: ' + j.urls.map(u => u + '/play').join('   ');
 }).catch(() => {});

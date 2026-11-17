@@ -342,3 +342,74 @@ func TestWebsocketSixPlayers(t *testing.T) {
 		t.Errorf("changing player count mid-game should be refused, got %q", m.Msg)
 	}
 }
+
+func TestPlayersEndpoint(t *testing.T) {
+	readTimeout = 10 * time.Second
+	hub := NewHub(DefaultRules(), 0)
+	srv := httptest.NewServer(hub.routes("0"))
+	defer srv.Close()
+
+	call := func(method, body string) (int, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+"/api/players", strings.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+
+	if code, j := call("GET", ""); code != 200 || j["players"] != float64(4) || j["locked"] != false {
+		t.Fatalf("default: %d %v", code, j)
+	}
+
+	// a table screen that is already open hears about the change
+	spec := dialWS(t, srv.URL)
+	defer spec.Close()
+	spec.next(t)
+
+	if code, j := call("POST", `{"players":6}`); code != 200 || j["players"] != float64(6) {
+		t.Fatalf("set 6: %d %v", code, j)
+	}
+	if m := spec.until(t, func(m serverMsg) bool { return m.Type == "state" && len(m.Seats) == 6 }); m.Game.Rules.Players != 6 {
+		t.Errorf("open client should see a 6-player game: %+v", m.Game.Rules)
+	}
+	if code, _ := call("POST", `{"players":5}`); code != http.StatusConflict {
+		t.Errorf("5 players should be refused, got %d", code)
+	}
+	if code, _ := call("POST", `not json`); code != http.StatusBadRequest {
+		t.Errorf("bad body should be a 400, got %d", code)
+	}
+	if code, _ := call("DELETE", ""); code != http.StatusMethodNotAllowed {
+		t.Errorf("DELETE should be refused, got %d", code)
+	}
+
+	// seats taken are reported, and clicking the current choice keeps them
+	p := dialWS(t, srv.URL)
+	defer p.Close()
+	p.next(t)
+	p.send(t, `{"type":"join","name":"Ann","seat":2}`)
+	p.until(t, func(m serverMsg) bool { return m.Type == "joined" })
+	if _, j := call("GET", ""); j["seated"] != float64(1) {
+		t.Errorf("seated should be 1: %v", j)
+	}
+	call("POST", `{"players":6}`)
+	if _, j := call("GET", ""); j["seated"] != float64(1) {
+		t.Errorf("re-selecting the same count must not clear seats: %v", j)
+	}
+	if _, j := call("POST", `{"players":4}`); j["players"] != float64(4) || j["seated"] != float64(0) {
+		t.Errorf("switching clears the seats: %v", j)
+	}
+
+	// once a hand is dealt the count is locked
+	p.send(t, `{"type":"fillbots"}`)
+	p.send(t, `{"type":"start"}`)
+	p.until(t, func(m serverMsg) bool { return m.Type == "state" && m.Game.Phase == PhasePlaying })
+	code, j := call("POST", `{"players":6}`)
+	if code != http.StatusConflict || j["locked"] != true || j["players"] != float64(4) {
+		t.Errorf("mid-game change must be refused: %d %v", code, j)
+	}
+}

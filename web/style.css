@@ -196,3 +196,19 @@ table.result .big { font-size: 1.15rem; font-weight: 800; }
 
 /* informational toasts sit near the top so they never cover the hand or its controls */
 .toast.info { bottom: auto; top: 22%; }
+
+/* opening screen: 4 / 6 player toggle */
+.playerpick { margin: 0 0 18px; }
+.playerpick .pplabel { display: block; font-size: .8rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.playerpick .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: rgba(0,0,0,.28); border-radius: 14px; }
+.playerpick .seg button {
+  font: inherit; font-weight: 700; font-size: 1.05rem; color: var(--ink); background: transparent;
+  border: 0; border-radius: 10px; padding: .65em .5em; cursor: pointer; min-height: 52px;
+}
+.playerpick .seg button small { display: block; font-weight: 400; font-size: .72rem; opacity: .75; margin-top: 2px; }
+.playerpick .seg button:hover:not(:disabled):not(.on) { background: rgba(255,255,255,.1); }
+.playerpick .seg button.on { background: var(--gold); color: #1b1200; box-shadow: 0 2px 0 rgba(0,0,0,.3); }
+.playerpick .seg button:disabled { cursor: default; }
+.playerpick .seg button:disabled:not(.on) { opacity: .4; }
+.playerpick .seg button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.playerpick .ppnote { min-height: 1.3em; margin: 6px 0 0; font-size: .82rem; color: var(--muted); }
