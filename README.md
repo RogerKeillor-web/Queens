@@ -3,12 +3,12 @@
 A four-player partnership card game. Go server, JavaScript browser clients, talking over WebSockets.
 
     go run .                 # then open http://localhost:8080
-    go run . -addr :9000 -bot-delay 800ms -target 2000
+    go run . -addr :9000 -bot-delay 800ms -target 2000 -players 6
     go test -race ./...
 
 - `/table`  spectator view (TV / laptop): both teams' melds, stock, discard, scores, whose turn, next dealer, which team counts first.
 - `/play`   player view (phone / tablet / desktop): your hand, stock, discard, team melds, auto-sort toggle, drag-to-reorder (touch or mouse).
-- The table screen has a lobby: seat players, "Fill empty seats with bots", "Deal first hand". Bots let one person try the game alone.
+- The table screen has a lobby: choose 4 or 6 players, seat players, "Fill empty seats with bots", "Deal first hand". Bots let one person try the game alone.
 
 The WebSocket layer (`ws.go`) is a small dependency-free RFC 6455 implementation, so the server builds with the standard library only and the web files are embedded in the binary.
 
@@ -24,6 +24,6 @@ The WebSocket layer (`ws.go`) is a small dependency-free RFC 6455 implementation
 | Scoring | Winners add melds; losers add melds and subtract hand; non-dealing team counts first | |
 | Target | Scores accumulate over as many hands as it takes; first team to 2000 wins the game | `-target` |
 | Instant 100-point deal bonus | Not implemented (flag reserved). The notes are ambiguous about what hand triggers it | |
-| 6 players | Not yet; seats and teams are modelled for 4 | |
+| Players | 4 (teams of 2) or 6 (teams of 3). Seats run clockwise and teammates alternate with opponents all the way round (4: N, E, S, W; 6: NW, NE, E, SE, SW, W). 13 cards each, so 6 players leave a 29-card stock. A team's hand deduction counts every teammate's cards | `-players 4\|6`, or the Players buttons on the table screen before the first hand |
 
 Hand reordering is private to each player and is not broadcast.

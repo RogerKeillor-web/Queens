@@ -35,6 +35,7 @@ type Msg struct {
 	Cards []int  `json:"cards"`
 	Card  *int   `json:"card"`
 	Meld  *int   `json:"meld"`
+	Count int    `json:"count"` // setplayers: 4 or 6
 }
 
 type SeatPublic struct {
@@ -114,7 +115,7 @@ type Hub struct {
 	mu         sync.Mutex
 	rules      Rules
 	game       *Game
-	seats      [NumSeats]seatInfo
+	seats      [MaxSeats]seatInfo
 	clients    map[*Client]struct{}
 	botDelay   time.Duration
 	botPending bool
@@ -125,8 +126,9 @@ func NewHub(rules Rules, botDelay time.Duration) *Hub {
 }
 
 func (h *Hub) seatsPublic() []SeatPublic {
-	out := make([]SeatPublic, NumSeats)
-	for i, s := range h.seats {
+	out := make([]SeatPublic, h.game.PlayerCount())
+	for i := range out {
+		s := h.seats[i]
 		out[i] = SeatPublic{Seat: i, Name: s.Name, Taken: s.Taken, Bot: s.Bot, Connected: s.Bot || s.client != nil}
 	}
 	return out
@@ -154,7 +156,7 @@ func (h *Hub) syncNamesLocked() {
 		if s.Taken {
 			h.game.Names[i] = s.Name
 		} else {
-			h.game.Names[i] = seatNames[i]
+			h.game.Names[i] = seatLabel(h.game.PlayerCount(), i)
 		}
 	}
 }
@@ -256,6 +258,15 @@ func (h *Hub) handle(c *Client, m Msg) {
 		}
 	case "reset":
 		h.reset()
+	case "setplayers":
+		if m.Count != 4 && m.Count != 6 {
+			err = errors.New("a game has 4 or 6 players")
+		} else if g.Phase != PhaseIdle {
+			err = errors.New("the number of players can only be changed before the first hand is dealt")
+		} else {
+			h.rules.Players = m.Count
+			h.reset() // seats mean something different at a 6-player table, so start with empty seats
+		}
 	case "order":
 		// Hand re-ordering is private to the player: no broadcast needed.
 		if err = g.SetHandOrder(c.seat, m.Cards); err != nil {
@@ -302,7 +313,7 @@ func (h *Hub) join(c *Client, m Msg) error {
 	if c.seat >= 0 {
 		return errors.New("you already have a seat")
 	}
-	if m.Seat == nil || *m.Seat < 0 || *m.Seat >= NumSeats {
+	if m.Seat == nil || *m.Seat < 0 || *m.Seat >= h.game.PlayerCount() {
 		return errors.New("choose a seat")
 	}
 	s := *m.Seat
@@ -311,13 +322,13 @@ func (h *Hub) join(c *Client, m Msg) error {
 	}
 	name := cleanName(m.Name)
 	if name == "" {
-		name = seatNames[s]
+		name = seatLabel(h.game.PlayerCount(), s)
 	}
 	tok := newToken()
 	h.seats[s] = seatInfo{Taken: true, Name: name, Token: tok, client: c}
 	c.seat = s
 	h.syncNamesLocked()
-	h.game.logf("%s sat down at %s.", name, seatNames[s])
+	h.game.logf("%s sat down at %s.", name, seatLabel(h.game.PlayerCount(), s))
 	c.pushJSON(map[string]any{"type": "joined", "seat": s, "token": tok, "name": name})
 	return nil
 }
@@ -358,9 +369,9 @@ func (h *Hub) fillBots() error {
 	if h.game.Phase != PhaseIdle {
 		return errors.New("bots can only be added before the game starts")
 	}
-	for i := range h.seats {
+	for i := 0; i < h.game.PlayerCount(); i++ {
 		if !h.seats[i].Taken {
-			h.seats[i] = seatInfo{Taken: true, Bot: true, Name: "Bot " + seatNames[i]}
+			h.seats[i] = seatInfo{Taken: true, Bot: true, Name: "Bot " + seatLabel(h.game.PlayerCount(), i)}
 		}
 	}
 	h.syncNamesLocked()
@@ -368,9 +379,9 @@ func (h *Hub) fillBots() error {
 }
 
 func (h *Hub) startHand() error {
-	for _, s := range h.seats {
-		if !s.Taken {
-			return errors.New("all four seats must be filled before dealing")
+	for i := 0; i < h.game.PlayerCount(); i++ {
+		if !h.seats[i].Taken {
+			return fmt.Errorf("all %d seats must be filled before dealing", h.game.PlayerCount())
 		}
 	}
 	return h.game.StartHand()
@@ -378,7 +389,7 @@ func (h *Hub) startHand() error {
 
 func (h *Hub) reset() {
 	h.game = NewGame(h.rules)
-	h.seats = [NumSeats]seatInfo{}
+	h.seats = [MaxSeats]seatInfo{}
 	for c := range h.clients {
 		c.seat = -1
 	}
@@ -449,11 +460,15 @@ func main() {
 	addr := flag.String("addr", ":8080", "address to listen on")
 	rules := DefaultRules()
 	flag.IntVar(&rules.TargetScore, "target", rules.TargetScore, "score a team needs to win the game")
-	flag.BoolVar(&rules.JokersWild, "jokers-wild", rules.JokersWild, "make jokers wild too, playable once the team is down (default: only 2s are wild)")
+	// flag.BoolVar(&rules.JokersWild, "jokers-wild", rules.JokersWild, "make jokers wild too, playable once the team is down (default: only 2s are wild)")
 	flag.BoolVar(&rules.PickupRequiresDown, "pickup-requires-down", rules.PickupRequiresDown, "a team must already be down to take the discard pile")
+	flag.IntVar(&rules.Players, "players", rules.Players, "number of players: 4 or 6 (two teams of 2 or 3); can also be chosen on the table screen")
 	botDelay := flag.Duration("bot-delay", 1500*time.Millisecond, "pause before a bot plays its turn")
 	flag.Parse()
 
+	if rules.Players != 4 && rules.Players != 6 {
+		log.Fatal("-players must be 4 or 6")
+	}
 	_, port, err := net.SplitHostPort(*addr)
 	if err != nil {
 		log.Fatalf("bad -addr: %v", err)

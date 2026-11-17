@@ -55,7 +55,8 @@
     if (c.rank === 'JOKER') return 50;
     if (c.rank === '2') return 25;
     if (c.rank === 'Q' && c.suit === 'S') return 100;
-    if (['10', 'J', 'Q', 'K', 'A'].includes(c.rank)) return 10;
+    if (c.rank === 'A') return 15;
+    if (['10', 'J', 'Q', 'K'].includes(c.rank)) return 10;
     return 5;
   }
 
@@ -127,12 +128,12 @@
     pick.textContent = '';
     const g = S ? S.game : null;
     S && S.seats.forEach((s, i) => {
-      const partner = S.seats[(i + 2) % 4];
+      const mates = Q.teamSeats(S.seats, i % 2).filter((k) => k !== i).map((k) => (S.seats[k].taken ? S.seats[k].name : 'TBD'));
       const b = el('button', 't' + (i % 2));
       b.type = 'button';
-      b.appendChild(el('small', null, 'Team ' + (i % 2 === 0 ? 'North/South' : 'East/West')));
-      b.appendChild(el('b', null, SEAT_NAMES[i]));
-      b.appendChild(el('small', null, s.taken ? (s.bot ? '🤖 ' : '') + s.name : 'Free · partner ' + (partner.taken ? partner.name : 'TBD')));
+      b.appendChild(el('small', null, 'Team ' + Q.teamLabel(S.seats, i % 2)));
+      b.appendChild(el('b', null, Q.seatLabel(S.seats.length, i)));
+      b.appendChild(el('small', null, s.taken ? (s.bot ? '🤖 ' : '') + s.name : 'Free · with ' + mates.join(', ')));
       if (s.taken) b.disabled = true;
       b.onclick = () => {
         const name = nameBox.value.trim();
@@ -153,7 +154,7 @@
     const g = S.game;
     if (g.phase === 'idle') {
       const n = S.seats.filter((s) => s.taken).length;
-      return { main: 'Waiting for players (' + n + '/4)', sub: 'Partners sit across from each other' };
+      return { main: 'Waiting for players (' + n + '/' + S.seats.length + ')', sub: S.seats.length === 4 ? 'Partners sit across from each other' : 'Teammates alternate with opponents round the table' };
     }
     if (g.phase === 'handover') return { main: 'Hand over', sub: '' };
     if (g.phase === 'gameover') return { main: 'Game over', sub: '' };
@@ -163,7 +164,7 @@
         : { main: 'Your turn', sub: 'Meld if you can, then discard', mine: true };
     }
     const who = seatName(S.seats, g.turn);
-    return { main: who + (g.turnStep === 'draw' ? ' is drawing' : ' is playing'), sub: who === seatName(S.seats, (you + 2) % 4) ? 'Your partner' : '' };
+    return { main: who + (g.turnStep === 'draw' ? ' is drawing' : ' is playing'), sub: g.turn !== you && g.turn % 2 === you % 2 ? (S.seats.length === 4 ? 'Your partner' : 'Your teammate') : '' };
   }
 
   function renderHud() {
@@ -185,14 +186,16 @@
   function renderOpponents() {
     const g = S.game, box = $('opps');
     box.textContent = '';
-    for (let k = 1; k <= 3; k++) {
-      const i = (you + k) % 4, info = S.seats[i];
+    const n = S.seats.length;
+    box.style.gridTemplateColumns = 'repeat(' + (n - 1) + ', 1fr)';
+    for (let k = 1; k < n; k++) {
+      const i = (you + k) % n, info = S.seats[i];
       const o = el('div', 'opp t' + (i % 2));
-      if (k === 2) o.classList.add('partner');
+      if (i % 2 === you % 2) o.classList.add('partner');
       if (g.phase === 'playing' && g.turn === i) o.classList.add('turn');
       if (info.taken && !info.connected) o.classList.add('offline');
-      o.appendChild(el('div', 'on', info.taken ? info.name : SEAT_NAMES[i]));
-      let line = g.phase === 'idle' ? (info.taken ? 'ready' : 'empty') : g.handCounts[i] + ' cards';
+      o.appendChild(el('div', 'on', info.taken ? info.name : Q.seatLabel(n, i)));
+      let line = g.phase === 'idle' ? (info.taken ? 'ready' : 'empty') : g.handCounts[i] + (g.handCounts[i] === 1 ? ' card' : ' cards');
       if (g.phase !== 'idle' && g.dealer === i) line += ' · dealer';
       o.appendChild(el('div', 'oc', line));
       box.appendChild(o);
@@ -431,7 +434,10 @@
     const row = el('div', 'row');
     if (g.phase === 'handover') {
       panel.appendChild(el('div', 'sub', 'Next dealer: ' + seatName(S.seats, g.nextDealer)));
-      row.appendChild(button('Deal next hand', '', () => act('next')));
+      // only show the 'Deal Next Hand' button for the next dealer, unless a bot
+      if (g.nextDealer == you || S.seats[g.nextDealer].bot) {
+        row.appendChild(button('Deal next hand', '', () => act('next')));
+      }
     } else {
       row.appendChild(button('New game', '', () => act('newgame')));
     }

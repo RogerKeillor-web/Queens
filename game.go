@@ -13,19 +13,34 @@ import (
 )
 
 const (
-	NumSeats  = 4  // seats 0..3 = North, East, South, West (clockwise)
+	MaxSeats  = 6  // room for the largest game (6 players)
 	HandSize  = 13 // cards dealt to each player
 	logKeep   = 60
 	logToSend = 14
 )
 
-var seatNames = [NumSeats]string{"North", "East", "South", "West"}
+// Seats are numbered clockwise as seen from above, and partners alternate with
+// opponents all the way round the table.
+//
+//	4 players: 0 North, 1 East, 2 South, 3 West
+//	6 players: 0 North-West, 1 North-East, 2 East, 3 South-East, 4 South-West, 5 West
+var seatNames4 = []string{"North", "East", "South", "West"}
+var seatNames6 = []string{"North-West", "North-East", "East", "South-East", "South-West", "West"}
 
-// Seats 0 and 2 (North/South) are team 0; seats 1 and 3 (East/West) are team 1.
+// seatLabel is the name of a seat at a table of the given size.
+func seatLabel(players, seat int) string {
+	names := seatNames4
+	if players == 6 {
+		names = seatNames6
+	}
+	if seat < 0 || seat >= len(names) {
+		return fmt.Sprintf("Seat %d", seat+1)
+	}
+	return names[seat]
+}
+
+// Even seats are team 0, odd seats are team 1 (2 or 3 players per team).
 func teamOf(seat int) int { return seat % 2 }
-
-// func partnerOf(seat int) int { return (seat + 2) % NumSeats }
-func nextSeat(seat int) int { return (seat + 1) % NumSeats } // clockwise from above
 
 // ---------------------------------------------------------------- cards
 
@@ -64,7 +79,7 @@ func newShoe() []Card {
 	return cards
 }
 
-// cardPoints: 3-9 = 5, 10/J/Q/K/A = 10, Q♠ = 100, 2 = 25, joker = 50.
+// cardPoints: 3-9 = 5, 10/J/Q/K = 10, A = 15, Q♠ = 100, 2 = 25, joker = 50.
 func cardPoints(c Card) int {
 	switch c.Rank {
 	case "JOKER":
@@ -76,8 +91,10 @@ func cardPoints(c Card) int {
 			return 100
 		}
 		return 10
-	case "10", "J", "K", "A":
+	case "10", "J", "K":
 		return 10
+	case "A":
+		return 15
 	default:
 		return 5
 	}
@@ -94,14 +111,15 @@ func sumPoints(cards []Card) int {
 // ---------------------------------------------------------------- rules
 
 type Rules struct {
-	TargetScore        int  `json:"targetScore"`
-	JokersWild         bool `json:"jokersWild"`         // optional: jokers wild too, but only playable once the team is down (default off: only 2s are wild)
+	TargetScore int `json:"targetScore"`
+	//JokersWild         bool `json:"jokersWild"`         // optional: jokers wild too, but only playable once the team is down (default off: only 2s are wild)
 	PickupRequiresDown bool `json:"pickupRequiresDown"` // team must already be down to take the pile
 	DealBonus          bool `json:"dealBonus"`          // reserved - see checkDealBonus
+	Players            int  `json:"players"`            // 4 or 6 (two teams of 2 or 3)
 }
 
 func DefaultRules() Rules {
-	return Rules{TargetScore: 2000, JokersWild: false, PickupRequiresDown: true, DealBonus: true}
+	return Rules{TargetScore: 2000 /*JokersWild: false, */, PickupRequiresDown: true, Players: 4}
 }
 
 // ---------------------------------------------------------------- state
@@ -173,7 +191,7 @@ type HandResult struct {
 type Game struct {
 	Rules     Rules
 	Phase     Phase
-	Names     [NumSeats]string // display names, set by the hub (used in the log)
+	Names     [MaxSeats]string // display names, set by the hub (used in the log)
 	Dealer    int
 	HandNo    int
 	Turn      int
@@ -181,7 +199,7 @@ type Game struct {
 	TurnCount int // completed turns this hand
 	Stock     []Card
 	Discard   []Card // last element is the top
-	Hands     [NumSeats][]Card
+	Hands     [MaxSeats][]Card
 	Teams     [2]*Team
 	Result    *HandResult
 	Log       []string
@@ -190,14 +208,29 @@ type Game struct {
 }
 
 func NewGame(r Rules) *Game {
-	g := &Game{Rules: r, Phase: PhaseIdle, Dealer: rand.IntN(NumSeats)}
+	if r.Players != 6 {
+		r.Players = 4
+	}
+	g := &Game{Rules: r, Phase: PhaseIdle}
+	g.Dealer = rand.IntN(g.PlayerCount())
 	g.Teams[0] = &Team{Collector: -1}
 	g.Teams[1] = &Team{Collector: -1}
 	for i := range g.Names {
-		g.Names[i] = seatNames[i]
+		g.Names[i] = seatLabel(r.Players, i)
 	}
 	return g
 }
+
+// N is the number of players (4 or 6).
+func (g *Game) PlayerCount() int {
+	if g.Rules.Players == 6 {
+		return 6
+	}
+	return 4
+}
+
+// nextSeat is the player clockwise from seat.
+func (g *Game) nextSeat(seat int) int { return (seat + 1) % g.PlayerCount() }
 
 func (g *Game) logf(format string, a ...any) {
 	g.Log = append(g.Log, fmt.Sprintf(format, a...))
@@ -210,7 +243,7 @@ func (g *Game) name(seat int) string {
 	if n := strings.TrimSpace(g.Names[seat]); n != "" {
 		return n
 	}
-	return seatNames[seat]
+	return seatLabel(g.PlayerCount(), seat)
 }
 
 func (g *Game) isJoker(c Card) bool {
@@ -224,7 +257,7 @@ func (g *Game) isWild(c Card) bool {
 	if c.Rank == "2" {
 		return true
 	}
-	return g.Rules.JokersWild && c.Rank == "JOKER"
+	return false //g.Rules.JokersWild && c.Rank == "JOKER"
 }
 
 func (g *Game) split(cards []Card) (naturals, wilds []Card) {
@@ -239,7 +272,7 @@ func (g *Game) split(cards []Card) (naturals, wilds []Card) {
 }
 
 // NextDealer is who deals the following hand.
-func (g *Game) NextDealer() int { return nextSeat(g.Dealer) }
+func (g *Game) NextDealer() int { return g.nextSeat(g.Dealer) }
 
 // FirstCountTeam is the team that counts its points first: the team that did not deal.
 func (g *Game) FirstCountTeam() int { return 1 - teamOf(g.Dealer) }
@@ -262,7 +295,7 @@ func (g *Game) StartHand() error {
 	g.HandNo++
 	shoe := newShoe()
 	rand.Shuffle(len(shoe), func(i, j int) { shoe[i], shoe[j] = shoe[j], shoe[i] })
-	for s := 0; s < NumSeats; s++ {
+	for s := 0; s < g.PlayerCount(); s++ {
 		g.Hands[s] = append([]Card(nil), shoe[:HandSize]...)
 		shoe = shoe[HandSize:]
 	}
@@ -273,7 +306,7 @@ func (g *Game) StartHand() error {
 		t.Collector = -1
 	}
 	g.Result = nil
-	g.Turn = nextSeat(g.Dealer)
+	g.Turn = g.nextSeat(g.Dealer)
 	g.TurnStep = StepDraw
 	g.TurnCount = 0
 	g.Phase = PhasePlaying
@@ -292,14 +325,6 @@ func (g *Game) checkDealBonus() {
 	if !g.Rules.DealBonus {
 		return
 	}
-	// generate a random number between 1 an 10
-	random1 := rand.IntN(10) + 1
-	// generate a random number between 1 an 10
-	random2 := rand.IntN(10) + 1
-	// if both numbers are the same...award the dealing team 100 points instantly.
-	if random1 == random2 {
-		g.logf("100 points bitches - Hand %d: %s deals. %s is turned up. %s plays first.", g.HandNo, g.name(g.Dealer), g.Discard[0], g.name(g.Turn))
-	}
 }
 
 // ---------------------------------------------------------------- helpers
@@ -308,7 +333,7 @@ func (g *Game) checkTurn(seat int, step string) error {
 	if g.Phase != PhasePlaying {
 		return errors.New("no hand is in progress")
 	}
-	if seat < 0 || seat >= NumSeats {
+	if seat < 0 || seat >= g.PlayerCount() {
 		return errors.New("you are not seated")
 	}
 	if g.Turn != seat {
@@ -365,24 +390,20 @@ func (g *Game) removeFromHand(seat int, cards []Card) {
 func (g *Game) validateNewMeld(team *Team, cards []Card) (string, error) {
 	nat, _ := g.split(cards)
 
-	//fmt.Printf(" \nnat[0] = %s", nat[0])
-
 	if len(cards) < 3 && !g.isJoker(nat[0]) {
 		return "", errors.New("a meld needs at least 3 cards")
 	}
-
+	//nat, wild := g.split(cards)
 	if !team.Down() {
 		for _, c := range cards {
-			if c.Rank == "JOKER" { // } && g.Rules.JokersWild {
+			if c.Rank == "JOKER" {
 				return "", errors.New("jokers can only be played once your team is down")
 			}
 		}
 	}
-
-	//	if len(nat) < 2 && !g.isJoker(nat[0]) {
-	//		return "", errors.New("a meld needs at least 2 natural cards (wild cards can't start one)")
-	//	}
-
+	//if len(nat) < 2 {
+	//	return "", errors.New("a meld needs at least 2 natural cards (wild cards can't start one)")
+	//}
 	rank := nat[0].Rank
 	for _, c := range nat {
 		if c.Rank != rank {
@@ -645,7 +666,7 @@ func (g *Game) DiscardCard(seat, cardID int) error {
 
 func (g *Game) advanceTurn() {
 	g.TurnCount++
-	g.Turn = nextSeat(g.Turn)
+	g.Turn = g.nextSeat(g.Turn)
 	g.TurnStep = StepDraw
 	// With the stock gone the hand ends unless the next player can take the pile.
 	if len(g.Stock) == 0 && !g.CanPickup(g.Turn) {
@@ -658,7 +679,7 @@ func (g *Game) advanceTurn() {
 // "move cards around" feature). ids must be exactly the cards in the hand; it
 // is allowed at any time, even when it is not the player's turn.
 func (g *Game) SetHandOrder(seat int, ids []int) error {
-	if seat < 0 || seat >= NumSeats {
+	if seat < 0 || seat >= g.PlayerCount() {
 		return errors.New("you are not seated")
 	}
 	hand := g.Hands[seat]
@@ -688,17 +709,18 @@ func (g *Game) meldPoints(team int) int {
 	n := 0
 	for _, m := range g.Teams[team].Melds {
 		n += sumPoints(m.Cards)
-		nat, _ := g.split(m.Cards)
-		if len(nat) == 8 {
-			n += 100
-		}
+		//		nat, _ := g.split(m.Cards)
+		//		fmt.Println("natural Count is %i", len(nat))
+		//		if len(nat) == 8 {
+		//			n += 100
+		//		}
 	}
 	return n
 }
 
 func (g *Game) handPoints(team int) int {
 	n := 0
-	for s := 0; s < NumSeats; s++ {
+	for s := 0; s < g.PlayerCount(); s++ {
 		if teamOf(s) == team {
 			n += sumPoints(g.Hands[s])
 		}
@@ -779,7 +801,7 @@ type View struct {
 	DiscardCount  int         `json:"discardCount"`
 	DiscardTop    *Card       `json:"discardTop"`
 	DiscardRecent []Card      `json:"discardRecent"`
-	HandCounts    [4]int      `json:"handCounts"`
+	HandCounts    []int       `json:"handCounts"`
 	Teams         [2]TeamView `json:"teams"`
 	Result        *HandResult `json:"result"`
 	Log           []string    `json:"log"`
@@ -807,13 +829,22 @@ func (g *Game) View(seat int) View {
 		}
 		v.DiscardRecent = append([]Card(nil), g.Discard[from:]...)
 	}
-	for s := 0; s < NumSeats; s++ {
+	v.HandCounts = make([]int, g.PlayerCount())
+	for s := range v.HandCounts {
 		v.HandCounts[s] = len(g.Hands[s])
 	}
 	for t := 0; t < 2; t++ {
 		tv := TeamView{Score: g.Teams[t].Score, Down: g.Teams[t].Down(), Collector: g.Teams[t].Collector, Melds: []MeldView{}}
 		for _, m := range g.Teams[t].Melds {
-			mv := MeldView{ID: m.ID, Rank: m.Rank, Cards: m.Cards, By: m.By, Points: sumPoints(m.Cards)}
+			// RK to change
+			// sumPoints should be Meld Points
+			points := sumPoints(m.Cards)
+			// got all 8 natural ones...get another 100 points
+			nat, _ := g.split(m.Cards)
+			if len(nat) == 8 {
+				points += 100
+			}
+			mv := MeldView{ID: m.ID, Rank: m.Rank, Cards: m.Cards, By: m.By, Points: points}
 			tv.MeldPoints += mv.Points
 			tv.Melds = append(tv.Melds, mv)
 		}
@@ -824,7 +855,7 @@ func (g *Game) View(seat int) View {
 		from = 0
 	}
 	v.Log = append([]string{}, g.Log[from:]...)
-	if seat >= 0 && seat < NumSeats {
+	if seat >= 0 && seat < g.PlayerCount() {
 		v.Hand = append([]Card{}, g.Hands[seat]...)
 		v.CanDraw = g.CanDraw(seat)
 		v.CanPickup = g.CanPickup(seat)

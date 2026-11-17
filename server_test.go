@@ -172,7 +172,7 @@ func TestWebsocketHand(t *testing.T) {
 		t.Errorf("expected a seat-taken error, got %q", m.Msg)
 	}
 	p.send(t, `{"type":"start"}`)
-	if m := p.until(t, func(m serverMsg) bool { return m.Type == "error" }); !strings.Contains(m.Msg, "four seats") {
+	if m := p.until(t, func(m serverMsg) bool { return m.Type == "error" }); !strings.Contains(m.Msg, "4 seats") {
 		t.Errorf("expected a not-enough-players error, got %q", m.Msg)
 	}
 
@@ -259,5 +259,86 @@ func TestWebsocketHand(t *testing.T) {
 		if m.Game.HandNo != before+1 || m.Game.Dealer != last.Game.NextDealer {
 			t.Errorf("next hand: no %d dealer %d, want no %d dealer %d", m.Game.HandNo, m.Game.Dealer, before+1, last.Game.NextDealer)
 		}
+	}
+}
+
+func TestWebsocketSixPlayers(t *testing.T) {
+	readTimeout = 10 * time.Second
+	hub := NewHub(DefaultRules(), 0)
+	srv := httptest.NewServer(hub.routes("0"))
+	defer srv.Close()
+
+	p := dialWS(t, srv.URL)
+	defer p.Close()
+	if m := p.next(t); len(m.Seats) != 4 {
+		t.Fatalf("default table has %d seats, want 4", len(m.Seats))
+	}
+
+	p.send(t, `{"type":"setplayers","count":5}`)
+	if m := p.until(t, func(m serverMsg) bool { return m.Type == "error" }); !strings.Contains(m.Msg, "4 or 6") {
+		t.Errorf("5 players should be refused, got %q", m.Msg)
+	}
+	p.send(t, `{"type":"setplayers","count":6}`)
+	m := p.until(t, func(m serverMsg) bool { return m.Type == "state" && len(m.Seats) == 6 })
+	if m.Game.Rules.Players != 6 || len(m.Game.HandCounts) != 6 {
+		t.Fatalf("expected a six-player game: %+v", m.Game.Rules)
+	}
+
+	p.send(t, `{"type":"join","name":"Six","seat":4}`)
+	if j := p.until(t, func(m serverMsg) bool { return m.Type == "joined" }); j.Seat != 4 {
+		t.Fatalf("joined seat %d", j.Seat)
+	}
+	p.send(t, `{"type":"join","name":"Nope","seat":6}`)
+	p.send(t, `{"type":"fillbots"}`)
+	filled := p.until(t, func(m serverMsg) bool {
+		if m.Type != "state" || len(m.Seats) != 6 {
+			return false
+		}
+		for _, s := range m.Seats {
+			if !s.Taken {
+				return false
+			}
+		}
+		return true
+	})
+	if filled.Seats[0].Name != "Bot North-West" {
+		t.Errorf("bot name %q", filled.Seats[0].Name)
+	}
+	p.send(t, `{"type":"setplayers","count":4}`) // fine: still idle, but wipes the seats
+	p.until(t, func(m serverMsg) bool { return m.Type == "state" && len(m.Seats) == 4 && !m.Seats[0].Taken })
+	p.send(t, `{"type":"setplayers","count":6}`)
+	p.until(t, func(m serverMsg) bool { return m.Type == "state" && len(m.Seats) == 6 })
+	p.send(t, `{"type":"join","name":"Six","seat":4}`)
+	p.until(t, func(m serverMsg) bool { return m.Type == "joined" })
+	p.send(t, `{"type":"fillbots"}`)
+	p.send(t, `{"type":"start"}`)
+
+	deadline := time.Now().Add(30 * time.Second)
+	var last serverMsg
+	for time.Now().Before(deadline) {
+		m := p.next(t)
+		if m.Type != "state" {
+			continue
+		}
+		last = m
+		g := m.Game
+		if g.Phase == PhaseHandOver || g.Phase == PhaseGameOver {
+			break
+		}
+		if g.Phase == PhasePlaying && g.Turn == 4 {
+			if g.TurnStep == StepDraw {
+				p.send(t, `{"type":"draw"}`)
+			} else {
+				id, _ := json.Marshal(g.Hand[0].ID)
+				p.send(t, `{"type":"discard","card":`+string(id)+`}`)
+			}
+		}
+	}
+	if last.Game.Phase != PhaseHandOver && last.Game.Phase != PhaseGameOver {
+		t.Fatalf("six-player hand did not finish; phase %s", last.Game.Phase)
+	}
+	p.send(t, `{"type":"setplayers","count":4}`)
+	if m := p.until(t, func(m serverMsg) bool { return m.Type == "error" }); !strings.Contains(m.Msg, "before the first hand") {
+		t.Errorf("changing player count mid-game should be refused, got %q", m.Msg)
 	}
 }

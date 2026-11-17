@@ -5,6 +5,17 @@
   const { el, cardEl, backEl, meldEl, teamName, seatName, SEAT_NAMES, RANK_ORDER } = Q;
   const $ = (id) => document.getElementById(id);
 
+  // Where each seat sits on the felt, and which part of the middle holds the melds its team keeps.
+  // Four players: N, E, S, W.  Six: NW, NE, E, SE, SW, W (clockwise; 'hz' = a panel along the top or bottom edge).
+  const SLOT_CLASS = {
+    4: ['n', 'e', 's', 'w'],
+    6: ['nw hz', 'ne hz', 'e', 'se hz', 'sw hz', 'w'],
+  };
+  const TRAY_AREA = {
+    4: ['tn', 'te', 'ts', 'tw'],
+    6: ['tl', 'tr', 'tl', 'tr', 'tl', 'tr'],   // by team: team 0 on the left of the piles, team 1 on the right
+  };
+
   let S = null;       // last state message from the server
   let info = null;    // /api/info (LAN addresses)
 
@@ -74,27 +85,32 @@
 
   function renderSeats() {
     const g = S.game;
-    for (let i = 0; i < 4; i++) {
-      const info = S.seats[i], slot = $('seat' + i);
+    const n = S.seats.length;
+    $('felt').classList.toggle('six', n === 6);
+    for (let i = 0; i < 6; i++) {
+      const slot = $('seat' + i);
       slot.textContent = '';
+      slot.className = 'seatslot ' + (i < n ? SLOT_CLASS[n][i] : 'hidden');
+      if (i >= n) continue;
+      const info = S.seats[i];
       const s = el('div', 'seat t' + (i % 2));
       if (!info.taken) s.classList.add('empty');
       if (info.taken && !info.connected) s.classList.add('offline');
       if (g.phase === 'playing' && g.turn === i) s.classList.add('turn');
       s.appendChild(el('div', 'sname', info.taken ? info.name : 'Empty seat'));
-      s.appendChild(el('div', 'sdir', SEAT_NAMES[i]));
+      s.appendChild(el('div', 'sdir', Q.seatLabel(n, i)));
       const chips = el('div', 'schips');
       if (g.phase !== 'idle') {
         if (g.dealer === i) chips.appendChild(el('span', 'chip', 'Dealer'));
         if (g.nextDealer === i && g.phase !== 'idle') chips.appendChild(el('span', 'chip outline', 'Next dealer'));
       }
       s.appendChild(chips);
-      const n = g.handCounts[i];
+      const cnt = g.handCounts[i];
       if (g.phase !== 'idle') {
         const backs = el('div', 'backs');
-        for (let k = 0; k < Math.min(n, 14); k++) backs.appendChild(backEl());
+        for (let k = 0; k < Math.min(cnt, 14); k++) backs.appendChild(backEl());
         s.appendChild(backs);
-        s.appendChild(el('div', 'scount', n + (n === 1 ? ' card' : ' cards')));
+        s.appendChild(el('div', 'scount', cnt + (cnt === 1 ? ' card' : ' cards')));
       }
       slot.appendChild(s);
     }
@@ -134,7 +150,13 @@
 
   function renderTrays() {
     const g = S.game;
-    for (let s = 0; s < 4; s++) { const t = $('tray' + s); t.textContent = ''; t.style.removeProperty('--cw'); }
+    const n = S.seats.length;
+    for (let s = 0; s < 6; s++) {
+      const t = $('tray' + s);
+      t.textContent = '';
+      t.style.removeProperty('--cw');
+      t.className = 'tray ' + (s < n ? TRAY_AREA[n][s] : 'hidden');
+    }
     if (g.phase === 'idle') return;
     for (let t = 0; t < 2; t++) {
       const tv = g.teams[t];
@@ -158,17 +180,32 @@
 
   // ---------------------------------------------------------------- host controls & overlays
 
-  function hostButton(label, type, cls, confirmMsg) {
+  function hostButton(label, type, cls, confirmMsg, extra) {
     const b = el('button', 'btn small ' + (cls || ''), label);
     b.type = 'button';
-    b.onclick = () => { if (confirmMsg && !confirm(confirmMsg)) return; net.send({ type }); };
+    b.onclick = () => { if (confirmMsg && !confirm(confirmMsg)) return; net.send(Object.assign({ type }, extra || {})); };
     return b;
+  }
+
+  // "4 players | 6 players" switch, offered until the first hand is dealt.
+  function playerCountPicker() {
+    const row = el('div', 'row countpick');
+    row.appendChild(el('span', 'sub', 'Players:'));
+    [4, 6].forEach((n) => {
+      const active = S.seats.length === n;
+      const taken = S.seats.some((s) => s.taken);
+      const b = hostButton(n + ' players', 'setplayers', active ? '' : 'ghost', !active && taken ? 'Changing the number of players clears the seats. Continue?' : '', { count: n });
+      if (active) { b.disabled = true; b.classList.add('on'); }
+      row.appendChild(b);
+    });
+    return row;
   }
 
   function renderHost() {
     const g = S.game, box = $('hostbtns');
     box.textContent = '';
     const full = S.seats.every((s) => s.taken);
+    if (g.phase === 'idle') box.appendChild(playerCountPicker());
     if (g.phase === 'idle' && !full) box.appendChild(hostButton('Fill empty seats with bots', 'fillbots', 'ghost'));
     if (g.phase === 'idle') { const b = hostButton('Deal first hand', 'start'); b.disabled = !full; box.appendChild(b); }
     if (g.phase === 'handover') box.appendChild(hostButton('Deal next hand', 'next'));
@@ -192,13 +229,16 @@
 
     if (g.phase === 'idle') {
       panel.appendChild(el('h2', null, 'Queens'));
-      panel.appendChild(el('div', 'sub', 'Four players, two teams. Partners sit across from each other.'));
+      const n = S.seats.length;
+      panel.appendChild(el('div', 'sub', n === 4 ? 'Four players, two teams. Partners sit across from each other.'
+        : 'Six players, two teams of three. Teammates alternate with opponents round the table.'));
+      panel.appendChild(playerCountPicker());
       panel.appendChild(el('div', null, 'Join from a phone or tablet at'));
       panel.appendChild(el('div', 'joinurl', joinUrl()));
       const list = el('div', 'seatlist');
       S.seats.forEach((s, i) => {
         const d = el('div', 't' + (i % 2) + (s.taken ? '' : ' free'));
-        d.appendChild(el('small', null, SEAT_NAMES[i] + ' · team ' + (i % 2 === 0 ? 'North/South' : 'East/West')));
+        d.appendChild(el('small', null, Q.seatLabel(n, i) + ' · team ' + Q.teamLabel(S.seats, i % 2)));
         d.appendChild(el('span', null, s.taken ? s.name + (s.bot ? ' 🤖' : '') : 'waiting…'));
         list.appendChild(d);
       });

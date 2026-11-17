@@ -1,14 +1,14 @@
 /* Spectator "table" screen: sized for a TV / tablet in landscape, scales with the viewport. */
 
 body.tablepage { overflow: hidden; --u: min(1vw, 1.7vh); }
-#app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: calc(var(--u) * 1); padding: calc(var(--u) * 1.2); }
+#app { height: 100vh; height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: calc(var(--u) * 1); padding: calc(var(--u) * 1.2); }
 
 /* --- scoreboard --- */
-#top { display: grid; grid-template-columns: 1fr minmax(0, 1.1fr) 1fr; gap: calc(var(--u) * 1.5); align-items: stretch; }
+#top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr); gap: calc(var(--u) * 1.5); align-items: stretch; }
 .teamcard {
   background: var(--panel); border-radius: 16px; border-top: 5px solid var(--tc);
   padding: calc(var(--u) * .9) calc(var(--u) * 1.6);
-  display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-width: 0;
 }
 .teamcard .tname { font-weight: 700; font-size: calc(var(--u) * 1.7); color: var(--tc); }
 .teamcard .tsub { grid-column: 1; font-size: calc(var(--u) * 1.15); color: var(--muted); }
@@ -50,11 +50,11 @@ body.tablepage { overflow: hidden; --u: min(1vw, 1.7vh); }
 }
 .seat.empty { opacity: .45; }
 /* North and South sit along the long edges: lay their panel out in a single row so the middle of the felt keeps its height for the melds. */
-.seatslot.n .seat, .seatslot.s .seat {
+.seatslot.n .seat, .seatslot.s .seat, .seatslot.hz .seat {
   flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center;
   gap: calc(var(--u) * .3) calc(var(--u) * 1.2); padding: calc(var(--u) * .6) calc(var(--u) * 1.6); min-width: 0;
 }
-.seatslot.n .seat .schips, .seatslot.s .seat .schips { min-height: 0; }
+.seatslot.n .seat .schips, .seatslot.s .seat .schips, .seatslot.hz .seat .schips { min-height: 0; }
 .seat .sname { font-weight: 700; font-size: calc(var(--u) * 1.7); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat .sdir { font-size: calc(var(--u) * 1.05); color: var(--muted); text-transform: uppercase; letter-spacing: .14em; }
 .seat .schips { display: flex; gap: 5px; justify-content: center; flex-wrap: wrap; min-height: 1.3em; }
@@ -128,3 +128,25 @@ body.tablepage { overflow: hidden; --u: min(1vw, 1.7vh); }
 .seatslot.w .seat .schips, .seatslot.e .seat .schips { min-height: 0; }
 .seatslot.w .seat { transform: translate(-50%, -50%) rotate(90deg); }
 .seatslot.e .seat { transform: translate(-50%, -50%) rotate(-90deg); }
+
+/* --- six players: two seats share each of the top and bottom edges --- */
+.seatslot.nw, .seatslot.ne { grid-column: 2; grid-row: 1; width: 49%; }
+.seatslot.sw, .seatslot.se { grid-column: 2; grid-row: 3; width: 49%; }
+.seatslot.nw, .seatslot.sw { justify-self: start; }
+.seatslot.ne, .seatslot.se { justify-self: end; }
+.seatslot.hz .seat { width: 100%; }
+/* the top and bottom of the felt are taken by seats, so each team keeps its melds on its own side of the piles (the label names who collects them) */
+.felt.six .middle {
+  grid-template-columns: minmax(0, 1fr) calc(var(--u) * 20) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "tl piles tr";
+}
+.tl { grid-area: tl; } .tr { grid-area: tr; }
+
+.countpick { align-items: center; gap: 8px; margin: 10px 0 4px; }
+.countpick .btn.on { opacity: 1; background: var(--gold); color: #1b1200; }
+
+/* six players: the side seats and melds have less room, so draw melds a little smaller */
+.felt.six .tray { --cw: clamp(13px, calc(var(--u) * 1.65), 25px); gap: calc(var(--u) * .4); }
+.felt.six .tray .meld { font-size: calc(var(--u) * 1.05); padding: 2px 5px 2px 4px; gap: 4px; }
+.felt.six .tray .meld .mlabel { font-size: calc(var(--u) * 1.4); }

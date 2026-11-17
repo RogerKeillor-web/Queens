@@ -7,6 +7,9 @@
   const RANK_ORDER = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2', 'JOKER'];
   const SUIT_ORDER = ['S', 'H', 'C', 'D', 'R', 'B'];
   const SEAT_NAMES = ['North', 'East', 'South', 'West'];
+  const SEAT_NAMES_6 = ['North-West', 'North-East', 'East', 'South-East', 'South-West', 'West'];
+  // Seats run clockwise; even seats are team 0, odd seats team 1 (2 or 3 per team).
+  const seatLabel = (n, i) => (n === 6 ? SEAT_NAMES_6 : SEAT_NAMES)[i] || 'Seat ' + (i + 1);
 
   const isRed = (c) => c.suit === 'H' || c.suit === 'D' || c.suit === 'R';
   const isWild = (c, jokersWild) => c.rank === '2' || (!!jokersWild && c.rank === 'JOKER');
@@ -59,12 +62,26 @@
 
   function seatName(seats, seat) {
     const s = seats && seats[seat];
-    return s && s.name ? s.name : SEAT_NAMES[seat];
+    return s && s.name ? s.name : seatLabel(seats ? seats.length : 4, seat);
   }
 
-  // Team 0 = North + South, team 1 = East + West.
+  // The seat numbers on a team: 0,2 / 1,3 with four players; 0,2,4 / 1,3,5 with six.
+  function teamSeats(seats, team) {
+    const out = [];
+    for (let i = team; i < seats.length; i += 2) out.push(i);
+    return out;
+  }
+
+  // "Ann & Bob" or "Ann, Bob & Cy".
   function teamName(seats, team) {
-    return seatName(seats, team) + ' & ' + seatName(seats, team + 2);
+    const names = teamSeats(seats, team).map((i) => seatName(seats, i));
+    return names.length < 3 ? names.join(' & ') : names.slice(0, -1).join(', ') + ' & ' + names[names.length - 1];
+  }
+
+  // "North/South", or "North-West/East/South-West".
+  function teamLabel(seats, team) {
+    const short = seats.length === 6 ? ['NW', 'NE', 'E', 'SE', 'SW', 'W'] : null;
+    return teamSeats(seats, team).map((i) => (short ? short[i] : seatLabel(seats.length, i))).join('/');
   }
 
   const signed = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0');
@@ -136,7 +153,7 @@
   }
 
   window.Q = {
-    SUIT, RANK_ORDER, SEAT_NAMES, isRed, isWild, sortCards, el, cardEl, backEl, meldEl,
+    SUIT, RANK_ORDER, SEAT_NAMES, seatLabel, teamSeats, teamLabel, isRed, isWild, sortCards, el, cardEl, backEl, meldEl,
     seatName, teamName, signed, connect, toast, resultTable,
   };
 })();
