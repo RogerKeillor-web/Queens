@@ -220,9 +220,17 @@
     return location.origin + '/play';
   }
 
+  let sheetOpen = false; // showing the score sheet instead of this hand's result
+
+  function sheetColumns() {
+    // header lines: each player on their own line, so even a team of three fits the column
+    return [0, 1].map((t) => ({ team: t, lines: Q.teamSeats(S.seats, t).map((i) => Q.seatName(S.seats, i)) }));
+  }
+
   function renderOverlay() {
     const g = S.game, ov = $('overlay'), panel = $('panel');
     panel.textContent = '';
+    if (g.phase !== 'handover' && g.phase !== 'gameover') sheetOpen = false;
     if (g.phase === 'playing') { ov.classList.add('hidden'); return; }
     ov.classList.remove('hidden');
     const full = S.seats.every((s) => s.taken);
@@ -261,14 +269,18 @@
       panel.appendChild(el('h2', null, 'Hand ' + r.handNo + ' complete'));
       panel.appendChild(el('div', 'sub', who + '. The team that did not deal counts first.'));
     }
-    panel.appendChild(Q.resultTable(r, S.seats));
     const row = el('div', 'row');
-    if (g.phase === 'handover') {
-      panel.appendChild(el('div', 'sub', 'Next dealer: ' + seatName(S.seats, g.nextDealer)));
-      row.appendChild(hostButton('Deal next hand', 'next'));
+    const toggle = el('button', 'btn small ghost' + (sheetOpen ? ' on' : ''), sheetOpen ? 'Back to this hand' : 'Score sheet');
+    toggle.type = 'button';
+    toggle.onclick = () => { sheetOpen = !sheetOpen; renderOverlay(); };
+    if (sheetOpen) {
+      panel.appendChild(Q.scoreSheet({ history: g.history, columns: sheetColumns(), seats: S.seats, gameWinner: r.gameWinner }));
     } else {
-      row.appendChild(hostButton('New game', 'newgame'));
+      panel.appendChild(Q.resultTable(r, S.seats));
+      if (g.phase === 'handover') panel.appendChild(el('div', 'sub', 'Next dealer: ' + seatName(S.seats, g.nextDealer)));
     }
+    row.appendChild(toggle);
+    row.appendChild(g.phase === 'handover' ? hostButton('Deal next hand', 'next') : hostButton('New game', 'newgame'));
     panel.appendChild(row);
   }
 })();

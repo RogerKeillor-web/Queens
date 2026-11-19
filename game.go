@@ -181,6 +181,7 @@ type TeamResult struct {
 
 type HandResult struct {
 	HandNo     int           `json:"handNo"`
+	Dealer     int           `json:"dealer"`     // seat that dealt this hand
 	OutSeat    int           `json:"outSeat"`    // seat that went out; -1 if the stock ran dry
 	Winner     int           `json:"winner"`     // team that went out; -1 if none
 	FirstCount int           `json:"firstCount"` // team that counted first (the one that did not deal)
@@ -202,6 +203,7 @@ type Game struct {
 	Hands     [MaxSeats][]Card
 	Teams     [2]*Team
 	Result    *HandResult
+	History   []HandResult // one entry per finished hand, oldest first: the game's score sheet
 	Log       []string
 
 	nextMeldID int
@@ -741,7 +743,7 @@ func (g *Game) endHand(outSeat int) {
 		winner = teamOf(outSeat)
 	}
 	first := g.FirstCountTeam()
-	res := &HandResult{HandNo: g.HandNo, OutSeat: outSeat, Winner: winner, FirstCount: first, GameWinner: -1}
+	res := &HandResult{HandNo: g.HandNo, Dealer: g.Dealer, OutSeat: outSeat, Winner: winner, FirstCount: first, GameWinner: -1}
 	for _, t := range []int{first, 1 - first} {
 		tr := TeamResult{Team: t, MeldPts: g.meldPoints(t)}
 		if t == winner {
@@ -758,6 +760,7 @@ func (g *Game) endHand(outSeat int) {
 		}
 	}
 	g.Result = res
+	g.History = append(g.History, *res)
 	if outSeat >= 0 {
 		g.logf("%s went out!", g.name(outSeat))
 	}
@@ -789,26 +792,27 @@ type TeamView struct {
 // View is everything a client may see. Other players' cards are never included,
 // only how many they hold.
 type View struct {
-	Phase         Phase       `json:"phase"`
-	Rules         Rules       `json:"rules"`
-	HandNo        int         `json:"handNo"`
-	Dealer        int         `json:"dealer"`
-	NextDealer    int         `json:"nextDealer"`
-	FirstCount    int         `json:"firstCount"`
-	Turn          int         `json:"turn"`
-	TurnStep      string      `json:"turnStep"`
-	StockCount    int         `json:"stockCount"`
-	DiscardCount  int         `json:"discardCount"`
-	DiscardTop    *Card       `json:"discardTop"`
-	DiscardRecent []Card      `json:"discardRecent"`
-	HandCounts    []int       `json:"handCounts"`
-	Teams         [2]TeamView `json:"teams"`
-	Result        *HandResult `json:"result"`
-	Log           []string    `json:"log"`
-	Hand          []Card      `json:"hand,omitempty"` // only the viewer's own hand
-	CanDraw       bool        `json:"canDraw"`
-	CanPickup     bool        `json:"canPickup"`
-	PickupBlocked string      `json:"pickupBlocked,omitempty"`
+	Phase         Phase        `json:"phase"`
+	Rules         Rules        `json:"rules"`
+	HandNo        int          `json:"handNo"`
+	Dealer        int          `json:"dealer"`
+	NextDealer    int          `json:"nextDealer"`
+	FirstCount    int          `json:"firstCount"`
+	Turn          int          `json:"turn"`
+	TurnStep      string       `json:"turnStep"`
+	StockCount    int          `json:"stockCount"`
+	DiscardCount  int          `json:"discardCount"`
+	DiscardTop    *Card        `json:"discardTop"`
+	DiscardRecent []Card       `json:"discardRecent"`
+	HandCounts    []int        `json:"handCounts"`
+	Teams         [2]TeamView  `json:"teams"`
+	Result        *HandResult  `json:"result"`
+	History       []HandResult `json:"history"` // every hand finished so far in this game
+	Log           []string     `json:"log"`
+	Hand          []Card       `json:"hand,omitempty"` // only the viewer's own hand
+	CanDraw       bool         `json:"canDraw"`
+	CanPickup     bool         `json:"canPickup"`
+	PickupBlocked string       `json:"pickupBlocked,omitempty"`
 }
 
 // View builds the view for a seat (use -1 for a spectator).
@@ -818,7 +822,7 @@ func (g *Game) View(seat int) View {
 		Dealer: g.Dealer, NextDealer: g.NextDealer(), FirstCount: g.FirstCountTeam(),
 		Turn: g.Turn, TurnStep: g.TurnStep,
 		StockCount: len(g.Stock), DiscardCount: len(g.Discard),
-		Result: g.Result, DiscardRecent: []Card{}, // never null: the pile can be empty after a pickup
+		Result: g.Result, History: append([]HandResult{}, g.History...), DiscardRecent: []Card{}, // never null: the pile can be empty after a pickup
 	}
 	if n := len(g.Discard); n > 0 {
 		top := g.Discard[n-1]

@@ -785,3 +785,42 @@ func TestSixPlayerBotsPlayCompleteGames(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryRecordsEveryHand(t *testing.T) {
+	g := NewGame(DefaultRules())
+	if h := g.View(-1).History; h == nil || len(h) != 0 {
+		t.Fatalf("a new game has an empty (non-null) history, got %#v", h)
+	}
+	var dealers []int
+	for hand := 1; hand <= 3; hand++ {
+		mustOK(t, g.StartHand())
+		dealers = append(dealers, g.Dealer)
+		g.TurnStep = StepPlay
+		g.giveMeld(0, "KS", "KH", "KD") // 30 for team 0 each hand
+		for s := range g.Hands {
+			g.Hands[s] = nil
+		}
+		g.Turn = 0
+		g.Hands[0] = cards("3S")
+		mustOK(t, g.DiscardCard(0, g.Hands[0][0].ID))
+	}
+	h := g.View(-1).History
+	if len(h) != 3 {
+		t.Fatalf("want 3 hands in the history, got %d", len(h))
+	}
+	for i, r := range h {
+		if r.HandNo != i+1 || r.Dealer != dealers[i] {
+			t.Errorf("hand %d: recorded no %d dealer %d, want dealer %d", i+1, r.HandNo, r.Dealer, dealers[i])
+		}
+		if want := 30 * (i + 1); r.Teams[0].Total != want || r.Teams[0].Delta != 30 {
+			t.Errorf("hand %d: team 0 delta %d total %d, want 30 / %d", i+1, r.Teams[0].Delta, r.Teams[0].Total, want)
+		}
+	}
+	if dealers[1] != (dealers[0]+1)%4 {
+		t.Errorf("the deal should pass clockwise: %v", dealers)
+	}
+	g2 := NewGame(DefaultRules())
+	if len(g2.View(-1).History) != 0 {
+		t.Error("a new game starts with a blank score sheet")
+	}
+}

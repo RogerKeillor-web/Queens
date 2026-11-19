@@ -413,8 +413,11 @@
 
   // ---- results
 
+  let sheetOpen = false; // showing the score sheet instead of this hand's result
+
   function renderOverlay() {
     const g = S.game, ov = $('overlay'), panel = $('panel');
+    if (g.phase !== 'handover' && g.phase !== 'gameover') sheetOpen = false;
     if (g.phase === 'playing' || g.phase === 'idle') { if (!confirming) ov.classList.add('hidden'); return; }
     confirming = false;
     const r = g.result;
@@ -430,10 +433,23 @@
       panel.appendChild(el('h2', null, 'Hand ' + r.handNo + ' complete'));
       panel.appendChild(el('div', 'sub', who + '. The team that did not deal counts first.'));
     }
-    panel.appendChild(Q.resultTable(r, S.seats));
     const row = el('div', 'row');
+    row.appendChild(button(sheetOpen ? 'Back to this hand' : 'Score sheet', 'small ghost' + (sheetOpen ? ' on' : ''), () => { sheetOpen = !sheetOpen; renderOverlay(); }));
+    if (sheetOpen) {
+      // "Us" and "Them" from where this player sits; spectators (no seat) see team 0 first
+      const mine = myTeam() >= 0 ? myTeam() : 0;
+      const names = (t) => Q.teamSeats(S.seats, t).map((i) => seatName(S.seats, i));
+      panel.appendChild(Q.scoreSheet({
+        history: g.history, seats: S.seats, gameWinner: r.gameWinner,
+        columns: myTeam() >= 0
+          ? [{ team: mine, lines: ['Us'] }, { team: 1 - mine, lines: ['Them'] }]
+          : [{ team: 0, lines: names(0) }, { team: 1, lines: names(1) }],
+      }));
+    } else {
+      panel.appendChild(Q.resultTable(r, S.seats));
+    }
     if (g.phase === 'handover') {
-      panel.appendChild(el('div', 'sub', 'Next dealer: ' + seatName(S.seats, g.nextDealer)));
+      if (!sheetOpen) panel.appendChild(el('div', 'sub', 'Next dealer: ' + seatName(S.seats, g.nextDealer)));
       // only show the 'Deal Next Hand' button for the next dealer, unless a bot
       if (g.nextDealer == you || S.seats[g.nextDealer].bot) {
         row.appendChild(button('Deal next hand', '', () => act('next')));
