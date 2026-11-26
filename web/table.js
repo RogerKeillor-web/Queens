@@ -201,13 +201,16 @@
     return row;
   }
 
+  // A table that was restored from the saved game has scores already: "resume", not "first hand".
+  const dealLabel = (g) => (g.handNo > 0 ? 'Resume: deal hand ' + (g.handNo + 1) : 'Deal first hand');
+
   function renderHost() {
     const g = S.game, box = $('hostbtns');
     box.textContent = '';
     const full = S.seats.every((s) => s.taken);
-    if (g.phase === 'idle') box.appendChild(playerCountPicker());
+    if (g.phase === 'idle' && g.handNo === 0) box.appendChild(playerCountPicker());
     if (g.phase === 'idle' && !full) box.appendChild(hostButton('Fill empty seats with bots', 'fillbots', 'ghost'));
-    if (g.phase === 'idle') { const b = hostButton('Deal first hand', 'start'); b.disabled = !full; box.appendChild(b); }
+    if (g.phase === 'idle') { const b = hostButton(dealLabel(g), 'start'); b.disabled = !full; box.appendChild(b); }
     if (g.phase === 'handover') box.appendChild(hostButton('Deal next hand', 'next'));
     if (g.phase === 'gameover') box.appendChild(hostButton('New game', 'newgame'));
     box.appendChild(hostButton('Reset table (clear seats)', 'reset', 'danger', 'Clear all seats and start over?'));
@@ -238,9 +241,15 @@
     if (g.phase === 'idle') {
       panel.appendChild(el('h2', null, 'Queens'));
       const n = S.seats.length;
-      panel.appendChild(el('div', 'sub', n === 4 ? 'Four players, two teams. Partners sit across from each other.'
-        : 'Six players, two teams of three. Teammates alternate with opponents round the table.'));
-      panel.appendChild(playerCountPicker());
+      if (g.handNo > 0) {
+        panel.appendChild(el('div', 'sub', 'Saved game restored: ' + g.handNo + (g.handNo === 1 ? ' hand' : ' hands') + ' played, score '
+          + g.teams[0].score + ' – ' + g.teams[1].score + '. '
+          + (S.seats.every((x) => x.taken) ? 'Everyone is seated; carry on with hand ' : 'Seat the missing players (or add bots), then carry on with hand ') + (g.handNo + 1) + '.'));
+      } else {
+        panel.appendChild(el('div', 'sub', n === 4 ? 'Four players, two teams. Partners sit across from each other.'
+          : 'Six players, two teams of three. Teammates alternate with opponents round the table.'));
+        panel.appendChild(playerCountPicker());
+      }
       panel.appendChild(el('div', null, 'Join from a phone or tablet at'));
       panel.appendChild(el('div', 'joinurl', joinUrl()));
       const list = el('div', 'seatlist');
@@ -253,8 +262,10 @@
       panel.appendChild(list);
       const row = el('div', 'row');
       if (!full) row.appendChild(hostButton('Fill empty seats with bots', 'fillbots', 'ghost'));
-      const start = hostButton('Deal first hand', 'start'); start.disabled = !full;
+      const start = hostButton(dealLabel(g), 'start'); start.disabled = !full;
       row.appendChild(start);
+      const hist = el('a', 'btn small ghost', 'Game history'); hist.href = '/history'; hist.target = '_blank'; hist.rel = 'noopener';
+      row.appendChild(hist);
       panel.appendChild(row);
       return;
     }
@@ -279,7 +290,13 @@
       panel.appendChild(Q.resultTable(r, S.seats));
       if (g.phase === 'handover') panel.appendChild(el('div', 'sub', 'Next dealer: ' + seatName(S.seats, g.nextDealer)));
     }
+    if (g.phase === 'gameover') {
+      // everyone can read the notes here; the scorekeeper writes them on their own phone
+      panel.appendChild(Q.notesBlock({ notes: S.notes, keeperName: S.scorekeeper >= 0 ? seatName(S.seats, S.scorekeeper) : '', canWrite: false }));
+    }
     row.appendChild(toggle);
+    const hist = el('a', 'btn small ghost', 'Game history'); hist.href = '/history'; hist.target = '_blank'; hist.rel = 'noopener';
+    row.appendChild(hist);
     row.appendChild(g.phase === 'handover' ? hostButton('Deal next hand', 'next') : hostButton('New game', 'newgame'));
     panel.appendChild(row);
   }

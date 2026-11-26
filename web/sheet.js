@@ -201,6 +201,85 @@
     return wrap;
   }
 
+  // Notes about a finished game. Everyone sees them; only the scorekeeper (the winning
+  // team's most recent dealer) gets the box to write in. Text is always set with
+  // textContent, so a note can never inject markup.
+  //   opts: { notes, keeperName, canWrite, onAdd(text), onDelete(id), draft: { text } }
+  // `draft` lives in the caller, so a half-written note survives the screen being redrawn.
+  function notesBlock(opts) {
+    const box = document.createElement('section');
+    box.className = 'notesblock';
+    const h = document.createElement('h3');
+    h.textContent = 'Notes';
+    box.appendChild(h);
+    const notes = opts.notes || [];
+    const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); };
+
+    if (notes.length) {
+      const ul = document.createElement('ul');
+      ul.className = 'notelist';
+      notes.forEach((n) => {
+        const li = document.createElement('li');
+        const txt = document.createElement('div');
+        txt.className = 'notetxt';
+        txt.textContent = n.text;
+        li.appendChild(txt);
+        const by = document.createElement('div');
+        by.className = 'noteby';
+        by.textContent = n.author + ' \u00b7 ' + when(n.at);
+        li.appendChild(by);
+        if (opts.canWrite) {
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'notedel';
+          del.setAttribute('aria-label', 'Remove this note');
+          del.textContent = '\u00d7';
+          del.onclick = () => opts.onDelete(n.id);
+          li.appendChild(del);
+        }
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    } else {
+      const none = document.createElement('p');
+      none.className = 'nonotes';
+      none.textContent = 'No notes yet.';
+      box.appendChild(none);
+    }
+
+    if (opts.canWrite) {
+      const ta = document.createElement('textarea');
+      ta.className = 'notetext';
+      ta.rows = 3;
+      ta.maxLength = 1000;
+      ta.placeholder = 'Write a note about this game\u2026';
+      ta.setAttribute('aria-label', 'New note');
+      ta.value = opts.draft.text || '';
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'btn small';
+      add.textContent = 'Add note';
+      add.disabled = !ta.value.trim();
+      const send = () => { const t = ta.value.trim(); if (t) { opts.onAdd(t); opts.draft.text = ''; ta.value = ''; add.disabled = true; } };
+      ta.oninput = () => { opts.draft.text = ta.value; add.disabled = !ta.value.trim(); };
+      ta.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } };
+      add.onclick = send;
+      const hint = document.createElement('p');
+      hint.className = 'notehint';
+      hint.textContent = 'You are the scorekeeper: the winning team\u2019s most recent dealer. Everyone can read what you write, and it is saved with the game.';
+      box.appendChild(ta);
+      box.appendChild(add);
+      box.appendChild(hint);
+    } else if (opts.keeperName) {
+      const hint = document.createElement('p');
+      hint.className = 'notehint';
+      hint.textContent = opts.keeperName + ', the winning team\u2019s most recent dealer, can add notes.';
+      box.appendChild(hint);
+    }
+    return box;
+  }
+
   window.Q = window.Q || {};
   window.Q.scoreSheet = scoreSheet;
+  window.Q.notesBlock = notesBlock;
 })();

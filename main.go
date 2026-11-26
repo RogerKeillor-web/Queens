@@ -15,6 +15,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,8 @@ type Msg struct {
 	Card  *int   `json:"card"`
 	Meld  *int   `json:"meld"`
 	Count int    `json:"count"` // setplayers: 4 or 6
+	Text  string `json:"text"`  // addnote
+	Note  *int   `json:"note"`  // delnote: the note's id
 }
 
 type SeatPublic struct {
@@ -51,6 +54,9 @@ type outState struct {
 	You   int          `json:"you"` // seat of this client, -1 if not seated
 	Seats []SeatPublic `json:"seats"`
 	Game  View         `json:"game"`
+	// Notes about the finished game, and the one seat allowed to write them (-1: nobody).
+	Notes       []Note `json:"notes"`
+	Scorekeeper int    `json:"scorekeeper"`
 }
 
 // ---------------------------------------------------------------- hub
@@ -119,10 +125,16 @@ type Hub struct {
 	clients    map[*Client]struct{}
 	botDelay   time.Duration
 	botPending bool
+
+	store   *Store       // nil: nothing is written to disk
+	cur     *SavedGame   // the game being played (or just won): its notes live here
+	archive []*SavedGame // finished and abandoned games, oldest first
 }
 
 func NewHub(rules Rules, botDelay time.Duration) *Hub {
-	return &Hub{rules: rules, game: NewGame(rules), clients: map[*Client]struct{}{}, botDelay: botDelay}
+	h := &Hub{rules: rules, game: NewGame(rules), clients: map[*Client]struct{}{}, botDelay: botDelay, archive: []*SavedGame{}}
+	h.newRecordLocked()
+	return h
 }
 
 func (h *Hub) seatsPublic() []SeatPublic {
@@ -135,7 +147,11 @@ func (h *Hub) seatsPublic() []SeatPublic {
 }
 
 func (h *Hub) stateBytes(seat int) []byte {
-	b, _ := json.Marshal(outState{Type: "state", You: seat, Seats: h.seatsPublic(), Game: h.game.View(seat)})
+	notes := []Note{}
+	if h.cur != nil && h.game.Phase == PhaseGameOver {
+		notes = append(notes, h.cur.Notes...)
+	}
+	b, _ := json.Marshal(outState{Type: "state", You: seat, Seats: h.seatsPublic(), Game: h.game.View(seat), Notes: notes, Scorekeeper: h.scorekeeperLocked()})
 	return b
 }
 
@@ -254,7 +270,16 @@ func (h *Hub) handle(c *Client, m Msg) {
 			err = errors.New("the current game is not finished")
 		} else {
 			h.game = NewGame(h.rules)
+			h.newRecordLocked() // the finished game is already in the archive
 			h.syncNamesLocked()
+		}
+	case "addnote":
+		err = h.addNoteLocked(c, m.Text)
+	case "delnote":
+		if m.Note == nil {
+			err = errors.New("choose a note to remove")
+		} else {
+			err = h.deleteNoteLocked(c, *m.Note)
 		}
 	case "reset":
 		h.reset()
@@ -298,6 +323,7 @@ func (h *Hub) handle(c *Client, m Msg) {
 		c.pushError(err.Error(), code)
 		return
 	}
+	h.persistLocked()
 	h.broadcastLocked()
 	h.scheduleBotLocked()
 }
@@ -388,8 +414,8 @@ func (h *Hub) setPlayersLocked(n int) error {
 	if n != 4 && n != 6 {
 		return errors.New("a game has 4 or 6 players")
 	}
-	if h.game.Phase != PhaseIdle {
-		return errors.New("the number of players can only be changed before the first hand is dealt")
+	if h.game.Phase != PhaseIdle || h.game.HandNo > 0 {
+		return errors.New("the number of players can only be changed before the first hand is dealt (Reset table abandons the game in progress)")
 	}
 	if n == h.rules.Players {
 		return nil
@@ -409,7 +435,7 @@ func (h *Hub) playersInfo() map[string]any {
 	}
 	return map[string]any{
 		"players": h.rules.Players,
-		"locked":  h.game.Phase != PhaseIdle, // a game is under way
+		"locked":  h.game.Phase != PhaseIdle || h.game.HandNo > 0, // a game is under way
 		"seated":  seated,
 	}
 }
@@ -445,7 +471,45 @@ func (h *Hub) servePlayers(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(h.playersInfo())
 }
 
+// serveGames lists the games played so far, newest first (the game in progress first of all).
+func (h *Hub) serveGames(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	h.mu.Lock()
+	list := h.gamesLocked()
+	h.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"games": list})
+}
+
+// serveGame returns one game in full: every hand, and the notes.
+func (h *Hub) serveGame(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/api/games/")
+	h.mu.Lock()
+	g := h.gameLocked(id)
+	var body []byte
+	if g != nil {
+		body, _ = json.Marshal(g)
+	}
+	h.mu.Unlock()
+	if body == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
+}
+
 func (h *Hub) reset() {
+	h.abandonCurrentLocked() // a game thrown away half way still shows up in the history
 	h.game = NewGame(h.rules)
 	h.seats = [MaxSeats]seatInfo{}
 	for c := range h.clients {
@@ -474,6 +538,7 @@ func (h *Hub) runBot() {
 		return
 	}
 	botPlay(g, g.Turn)
+	h.persistLocked()
 	h.broadcastLocked()
 	h.scheduleBotLocked()
 }
@@ -506,11 +571,14 @@ func (h *Hub) routes(port string) http.Handler {
 		json.NewEncoder(w).Encode(map[string]any{"urls": lanURLs(port), "rules": rules})
 	})
 	mux.HandleFunc("/api/players", h.servePlayers)
+	mux.HandleFunc("/api/games", h.serveGames)
+	mux.HandleFunc("/api/games/", h.serveGame)
 	page := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, sub, name) }
 	}
 	mux.HandleFunc("/play", page("play.html"))
 	mux.HandleFunc("/table", page("table.html"))
+	mux.HandleFunc("/history", page("history.html"))
 	mux.Handle("/", http.FileServer(http.FS(sub)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
@@ -525,6 +593,7 @@ func main() {
 	// flag.BoolVar(&rules.JokersWild, "jokers-wild", rules.JokersWild, "make jokers wild too, playable once the team is down (default: only 2s are wild)")
 	flag.BoolVar(&rules.PickupRequiresDown, "pickup-requires-down", rules.PickupRequiresDown, "a team must already be down to take the discard pile")
 	flag.IntVar(&rules.Players, "players", rules.Players, "number of players: 4 or 6 (two teams of 2 or 3); can also be chosen on the table screen")
+	dataDir := flag.String("data", "data", "folder where scores, game history and notes are saved (empty: save nothing)")
 	botDelay := flag.Duration("bot-delay", 1500*time.Millisecond, "pause before a bot plays its turn")
 	flag.Parse()
 
@@ -536,6 +605,15 @@ func main() {
 		log.Fatalf("bad -addr: %v", err)
 	}
 	hub := NewHub(rules, *botDelay)
+	if *dataDir != "" {
+		playersForced := false
+		flag.Visit(func(f *flag.Flag) { playersForced = playersForced || f.Name == "players" })
+		file := filepath.Join(*dataDir, "queens.json")
+		if err := hub.EnablePersistence(file, playersForced); err != nil {
+			log.Fatalf("cannot use the data folder: %v", err)
+		}
+		fmt.Printf("Saving scores, history and notes to %s\n", file)
+	}
 
 	fmt.Println("Queens is running.")
 	fmt.Printf("  Table (spectator) : http://localhost:%s/table\n", port)

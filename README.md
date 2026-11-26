@@ -27,3 +27,13 @@ The WebSocket layer (`ws.go`) is a small dependency-free RFC 6455 implementation
 | Players | 4 (teams of 2) or 6 (teams of 3). Seats run clockwise and teammates alternate with opponents all the way round (4: N, E, S, W; 6: NW, NE, E, SE, SW, W). 13 cards each, so 6 players leave a 29-card stock. A team's hand deduction counts every teammate's cards | `-players 4\|6`, or the Players buttons on the table screen before the first hand |
 
 Hand reordering is private to each player and is not broadcast.
+
+## Saved scores, notes and history
+
+Queens keeps its state in a single file, `<data>/queens.json` (flag `-data`, default `data`; pass `-data ""` to turn saving off). It is written after every change (atomically, mode 0600 because it holds seat tokens) and read on start-up.
+
+* **Restarts:** the running game's score, hand number, dealer rotation and score sheet come back, and phones rejoin their seats automatically. A hand in progress when the server stops is not saved: the table comes back idle and **Resume: deal hand N** deals the next hand. The saved game decides 4 or 6 players; `-players` only applies when set explicitly and no game is in progress. The player count is locked once the first hand is dealt; "Reset table" files the game as *not finished* and starts over.
+* **Notes:** when a game is won, the winning team's most recent human dealer (the *scorekeeper*) sees a box on their phone to add or delete notes (up to 1000 characters each, 100 per game). Everyone else sees them read-only. Notes are saved with the game and can be added until "New game" is pressed.
+* **History:** `/history` (linked from the opening screen and the end-of-hand dialogs) lists every game, newest first, with the hand-drawn score sheet and notes. JSON: `GET /api/games` and `GET /api/games/{id}`.
+
+Add `data/` to `.gitignore`.

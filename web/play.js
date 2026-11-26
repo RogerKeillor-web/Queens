@@ -414,14 +414,22 @@
   // ---- results
 
   let sheetOpen = false; // showing the score sheet instead of this hand's result
+  const noteDraft = { text: '' }; // a note being typed survives the screen being redrawn
+  let overlayKey = '';            // what the dialog last showed, so it is only rebuilt when that changes
 
   function renderOverlay() {
     const g = S.game, ov = $('overlay'), panel = $('panel');
     if (g.phase !== 'handover' && g.phase !== 'gameover') sheetOpen = false;
-    if (g.phase === 'playing' || g.phase === 'idle') { if (!confirming) ov.classList.add('hidden'); return; }
+    if (g.phase === 'playing' || g.phase === 'idle') { overlayKey = ''; if (!confirming) ov.classList.add('hidden'); return; }
     confirming = false;
     const r = g.result;
     if (!r) { ov.classList.add('hidden'); return; }
+    // Redrawing would close the keyboard and move the cursor while someone is writing a note,
+    // so leave the dialog alone unless something it shows has changed.
+    const key = JSON.stringify([g.phase, r.handNo, g.history.length, r.gameWinner, sheetOpen, you, S.scorekeeper,
+      S.notes.map((n) => n.id), S.seats.map((s) => [s.name, s.bot]), g.nextDealer]);
+    if (key === overlayKey && !ov.classList.contains('hidden')) return;
+    overlayKey = key;
     panel.textContent = '';
     ov.classList.remove('hidden');
     if (g.phase === 'gameover') {
@@ -457,6 +465,15 @@
     } else {
       row.appendChild(button('New game', '', () => act('newgame')));
     }
+    if (g.phase === 'gameover') {
+      const canWrite = you >= 0 && you === S.scorekeeper;
+      panel.appendChild(Q.notesBlock({
+        notes: S.notes, canWrite, keeperName: S.scorekeeper >= 0 ? seatName(S.seats, S.scorekeeper) : '', draft: noteDraft,
+        onAdd: (text) => act('addnote', { text }), onDelete: (id) => act('delnote', { note: id }),
+      }));
+    }
+    const hist = el('a', 'btn small ghost', 'Game history'); hist.href = '/history'; hist.target = '_blank'; hist.rel = 'noopener';
+    row.appendChild(hist);
     panel.appendChild(row);
   }
 

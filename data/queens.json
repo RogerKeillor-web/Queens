@@ -1,0 +1,69 @@
+{
+ "version": 1,
+ "players": 4,
+ "seats": [
+  {
+   "seat": 0,
+   "name": "North",
+   "token": "f4eaaf2e321bc35b688beb430e85a9fa"
+  },
+  {
+   "seat": 1,
+   "name": "Bot East",
+   "bot": true
+  },
+  {
+   "seat": 2,
+   "name": "Bot South",
+   "bot": true
+  },
+  {
+   "seat": 3,
+   "name": "Bot West",
+   "bot": true
+  }
+ ],
+ "current": {
+  "id": "20261119-215731-47fbe9",
+  "status": "playing",
+  "started": "2026-11-19T21:57:31.188966Z",
+  "players": 4,
+  "target": 2000,
+  "names": [
+   "North",
+   "Bot East",
+   "Bot South",
+   "Bot West"
+  ],
+  "winner": -1,
+  "hands": [
+   {
+    "handNo": 1,
+    "dealer": 2,
+    "outSeat": 3,
+    "winner": 1,
+    "firstCount": 1,
+    "teams": [
+     {
+      "team": 0,
+      "meldPts": 535,
+      "handPts": 20,
+      "delta": 515,
+      "total": 515
+     },
+     {
+      "team": 1,
+      "meldPts": 260,
+      "handPts": 0,
+      "delta": 260,
+      "total": 260
+     }
+    ],
+    "gameWinner": -1
+   }
+  ],
+  "notes": [],
+  "nextNote": 0
+ },
+ "games": []
+}
